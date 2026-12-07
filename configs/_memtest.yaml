@@ -1,0 +1,35 @@
+# The first training run. Every setting here was chosen deliberately -
+# see README for the reasoning behind each.
+
+model:            Qwen/Qwen2.5-Coder-1.5B-Instruct
+train_file:       data/_longest20.jsonl
+output_dir:       /tmp/_memtest
+
+# LoRA. Rank 16 because the task is habit change, not new knowledge,
+# but spread across 140 different schemas. alpha = 2 x rank is the
+# convention; keeping that ratio fixed means the learning rate stays
+# valid when we change rank in the ablation.
+rank:             16
+alpha:            32
+dropout:          0.05
+target_modules:   all-linear
+
+# Training. Effective batch is batch_size x grad_accum = 8, which is
+# the anchor the 2e-4 learning rate is calibrated for.
+learning_rate:    2.0e-4
+epochs:           2
+batch_size:       1
+grad_accum:       8
+sequence_length:  2400     # covers 100% of examples; 2048 would cut 1.2%
+
+# Inherited conventions - not worth tuning.
+warmup_ratio:     0.03
+weight_decay:     0.01
+lr_scheduler:     cosine
+
+# Score the model only on the SQL, not on the prompt. Our prompts are
+# ~366 tokens and the SQL is ~15, so without this about 95% of the
+# training signal goes into learning to copy schemas back.
+mask_prompt:      true
+
+seed:             42
