@@ -113,12 +113,13 @@ def main():
 
     if torch.backends.mps.is_available():
         device = "mps"
-        # fp32 on MPS. Mixed-precision training needs a gradient
-        # scaler to stop small gradients underflowing to zero, and
-        # that machinery is CUDA-only. 1.5B in fp32 is 6 GB, which
-        # fits comfortably in 24 GB, so there is nothing to gain by
-        # risking it.
-        dtype = torch.float32
+        # bf16 on MPS. bf16 has fp32's exponent range and only gives
+        # up mantissa precision, so it needs no gradient scaler (that
+        # is an fp16 problem, and the scaler is CUDA-only anyway).
+        # Halves the weights, 6.2 GB -> 3.1 GB, and halves activation
+        # memory too. fp32 here drove 18 GB into swap and the run
+        # degraded from 16 s/step to 167 s/step.
+        dtype = torch.bfloat16
     elif torch.cuda.is_available():
         device, dtype = "cuda", torch.bfloat16
     else:
