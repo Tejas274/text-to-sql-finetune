@@ -1,0 +1,23 @@
+# Data and model artifacts - regenerable, too big for git
+data/
+adapters/
+models/
+*.sqlite
+*.zip
+
+# Secrets
+.env
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+.ipynb_checkpoints/
+.vscode/
+
+# results/ is deliberately NOT ignored - the numbers are the point.

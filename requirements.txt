@@ -1,0 +1,17 @@
+# Model + fine-tuning
+torch
+transformers
+peft
+accelerate
+
+# Evaluation
+anthropic
+
+# Plumbing
+pyyaml
+matplotlib
+tqdm
+
+# sqlite3 and json are in the standard library - nothing to install.
+# Versions stay unpinned until the pipeline runs end to end, then:
+#   pip freeze > requirements.lock.txt
