@@ -33,7 +33,7 @@ tokenizer files              copied from the base model
 | adapter              | rank | modules | epochs | trained on      | dev L1    | asks |
 | -------------------- | ---- | ------- | ------ | --------------- | --------- | ---- |
 | `r16_all_e2`         | 16   | all     | 2      | Colab T4, 2h21m | **72.8%** | does fine-tuning beat the base model? **yes, +16.6** |
-| `r16_all_e1`         | 16   | all     | 1      | -               | -         | does the second epoch earn its place? |
+| `r16_all_e1`         | 16   | all     | 1      | Colab T4, 1h10m | **70.3%** | does the second epoch earn its place? **marginally, and only on joins** |
 | `r8_all_e2`          | 8    | all     | 2      | -               | -         | is rank 16 worth double rank 8? |
 | `r16_qv_e2`          | 16   | qv      | 2      | -               | -         | do the MLP adapters pay for themselves? |
 | `r16_all_e2_nomask`  | 16   | all     | 2      | -               | -         | does masking the prompt matter? |
@@ -129,3 +129,62 @@ than doubled but remains weak at 31.9%.
 These are dev-set numbers, and from here on every choice - rank,
 target modules, epochs - is made by looking at these same 1,034
 questions. The test split stays sealed until the choosing stops.
+
+## Result: r16_all_e1 vs r16_all_e2
+
+```
+base          56.2%
+r16_all_e1    70.3%     1h10m on a T4
+r16_all_e2    72.8%     2h21m on a T4
+```
+
+### Is the +2.5 real?
+
+Both models were scored on the same 1,034 questions, so the right test
+is McNemar's rather than comparing two independent proportions:
+
+```
+e2 fixed what e1 got wrong :  82
+e2 broke what e1 got right :  56
+net                        : +26
+chi2 = 4.53   p = 0.033
+```
+
+Significant at 0.05, but only just, and this study makes several
+comparisons - so this is "a small advantage, marginally significant",
+not "two epochs is better".
+
+Note the churn: the two models disagree on 138 questions and happen to
+net out 26 in e2's favour. They are not the same model with one of
+them slightly improved.
+
+### Where the gain actually is
+
+```
+                  n     base      e1      e2
+single table    544    67.8%   81.4%   80.7%
+one join        284    49.3%   64.4%   73.9%
+multi-join       47    14.9%   25.5%   31.9%
+nested          159    40.9%   56.0%   56.0%
+```
+
+The second epoch buys join accuracy and nothing else. Single-table
+accuracy drops slightly, nested queries do not move at all, and the
+whole gain is concentrated in multi-table questions.
+
+That fits the failure analysis: the thing fine-tuning fixes is losing
+track of which table owns which column, which only bites when there is
+more than one table. One pass teaches the model to write clean SQL
+from a schema; the second is where it learns the relationships between
+tables well enough to join them.
+
+**Practical read:** if the workload is simple lookups, one epoch is
+enough and costs half the GPU time. If it involves joins, the second
+epoch is worth it.
+
+### Method note
+
+Both runs used a Tesla T4 in fp16, same seed, same data order. The
+only config difference is `epochs`, which also halves the cosine
+schedule length and the warmup (51 steps -> 25), since `warmup_ratio`
+is a fraction of the run.
