@@ -1,0 +1,74 @@
+# Adapters
+
+LoRA adapters trained on Spider. The weights are not in git (`adapters/`
+is ignored) - this file is the index, so the repo records what exists
+and what it scored even though the binaries live in Google Drive.
+
+## Naming
+
+```
+r{rank}_{modules}_e{epochs}[_{variant}]
+```
+
+| part      | values      | meaning                          |
+| --------- | ----------- | -------------------------------- |
+| `rank`    | `8`, `16`   | LoRA rank                        |
+| `modules` | `all`, `qv` | `all-linear`, or `q_proj,v_proj` |
+| `epochs`  | `e1`, `e2`  | passes over the training set     |
+| `variant` | `nomask`    | anything else that differs       |
+
+So `r16_all_e2` is rank 16, all linear layers, 2 epochs.
+
+## Inside each folder
+
+```
+adapter_model.safetensors    the trained matrices
+adapter_config.json          rank, alpha, target modules
+train_config.yaml            the exact settings used
+tokenizer files              copied from the base model
+```
+
+## The adapters
+
+| adapter              | rank | modules | epochs | trained on      | dev L1    | asks |
+| -------------------- | ---- | ------- | ------ | --------------- | --------- | ---- |
+| `r16_all_e2`         | 16   | all     | 2      | Colab T4, 2h21m | _pending_ | does fine-tuning beat the base model? |
+| `r16_all_e1`         | 16   | all     | 1      | -               | -         | does the second epoch earn its place? |
+| `r8_all_e2`          | 8    | all     | 2      | -               | -         | is rank 16 worth double rank 8? |
+| `r16_qv_e2`          | 16   | qv      | 2      | -               | -         | do the MLP adapters pay for themselves? |
+| `r16_all_e2_nomask`  | 16   | all     | 2      | -               | -         | does masking the prompt matter? |
+
+Baselines, no adapter:
+
+| model                       | L0    | L1    | L1rows |
+| --------------------------- | ----- | ----- | ------ |
+| Qwen2.5-Coder-1.5B-Instruct | 47.9% | 56.2% | 54.5%  |
+| Qwen2.5-1.5B-Instruct       | 39.1% | 47.3% | 45.5%  |
+
+## Training one
+
+```bash
+python src/train.py --config configs/r16_all.yaml
+```
+
+On Colab add `--out` pointing at a Drive folder, because Colab's local
+disk is wiped when the session ends:
+
+```bash
+python src/train.py \
+  --config configs/r16_all.yaml \
+  --out "/content/drive/MyDrive/Colab Notebooks/text-to-sql-finetune/adapters/r16_all_e2"
+```
+
+Add `--resume` to continue from the newest checkpoint after a killed
+session.
+
+## Evaluating one
+
+```bash
+python src/run_eval.py \
+  --model Qwen/Qwen2.5-Coder-1.5B-Instruct \
+  --adapter adapters/r16_all_e2 \
+  --harness L1 --split dev \
+  --out results/qwen15b_r16all_e2_L1.jsonl
+```

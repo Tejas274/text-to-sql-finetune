@@ -1,7 +1,10 @@
 # Data and model artifacts - regenerable, too big for git
 data/
-adapters/
 models/
+# adapters/* rather than adapters/ - git will not look inside an
+# ignored directory, so the negation below only works this way.
+adapters/*
+!adapters/README.md
 *.sqlite
 *.zip
 
