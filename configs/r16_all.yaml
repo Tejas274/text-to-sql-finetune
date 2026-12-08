@@ -3,7 +3,7 @@
 
 model:            Qwen/Qwen2.5-Coder-1.5B-Instruct
 train_file:       data/train_L1.jsonl
-output_dir:       adapters/r16_all
+output_dir:       adapters/r16_all_e2
 
 # LoRA. Rank 16 because the task is habit change, not new knowledge,
 # but spread across 140 different schemas. alpha = 2 x rank is the

@@ -1,0 +1,43 @@
+# Ablation: one epoch instead of two.
+#
+# Identical to r16_all.yaml except for `epochs`. Note that this is not
+# the 2-epoch run stopped halfway: the cosine schedule stretches to fit
+# the run, so here the learning rate decays to zero over 863 steps
+# rather than 1726. That is the point - the question is "if I only had
+# half the time, how good a model would I get?", not "what did the
+# other run look like mid-way through".
+#
+# Motivation: in the 2-epoch run the training loss fell off a cliff at
+# the epoch boundary (0.1008 -> 0.0673 in one step). Nothing about the
+# task got easier; the model was seeing examples it had already seen.
+# That is memorisation, and memorisation is not the same as being
+# better on questions it has never seen. Only dev accuracy can say
+# which of the two is the better model.
+model:            Qwen/Qwen2.5-Coder-1.5B-Instruct
+train_file:       data/train_L1.jsonl
+output_dir:       adapters/r16_all_e1
+
+
+# LoRA - unchanged from r16_all.yaml.
+rank:             16
+alpha:            32
+dropout:          0.05
+target_modules:   all-linear
+
+# Training. Only this line differs from r16_all.yaml.
+learning_rate:    2.0e-4
+epochs:           1          # <-- the variable under test (r16_all is 2)
+batch_size:       1
+grad_accum:       8
+sequence_length:  2400
+
+warmup_ratio:     0.03
+weight_decay:     0.01
+lr_scheduler:     cosine
+
+mask_prompt:      true
+
+# Same seed as r16_all, so the data order and dropout pattern match for
+# as long as the two runs overlap. Without this the comparison would
+# also contain a difference in luck.
+seed:             42
