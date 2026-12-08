@@ -34,7 +34,7 @@ tokenizer files              copied from the base model
 | -------------------- | ---- | ------- | ------ | --------------- | --------- | ---- |
 | `r16_all_e2`         | 16   | all     | 2      | Colab T4, 2h21m | **72.8%** | does fine-tuning beat the base model? **yes, +16.6** |
 | `r16_all_e1`         | 16   | all     | 1      | Colab T4, 1h10m | **70.3%** | does the second epoch earn its place? **marginally, and only on joins** |
-| `r8_all_e2`          | 8    | all     | 2      | -               | -         | is rank 16 worth double rank 8? |
+| `r8_all_e2`          | 8    | all     | 2      | Colab T4, 2h18m | **71.8%** | is rank 16 worth double rank 8? **no** |
 | `r16_qv_e2`          | 16   | qv      | 2      | -               | -         | do the MLP adapters pay for themselves? |
 | `r16_all_e2_nomask`  | 16   | all     | 2      | -               | -         | does masking the prompt matter? |
 
@@ -228,3 +228,56 @@ says nothing about whether you picked the right column.
 
 They also cost about 28% more time (20.5 min vs 16.0 across dev) since
 the prompts get longer. Not using them.
+
+## Rank 8 vs rank 16
+
+Halved the rank and halved alpha along with it, so the adapter's
+`alpha/rank` multiplier stays at 2 and the learning rate stays valid.
+Everything else is the same - same T4, same seed, same data order.
+
+```
+base         56.2%
+r8_all_e2    71.8%    9.2M params
+r16_all_e1   70.3%    18.5M params, half the training time
+r16_all_e2   72.8%    18.5M params
+```
+
+Rank 16 finishes a point ahead. McNemar puts that at p=0.305, so
+there's nothing in it. Half the adapter does the same job, and rank 8
+isn't even faster to train - 2h18m against 2h21m - because the adapter
+is about 1% of the computation either way. You pay for rank in
+capacity, not in time.
+
+Lining up all three fine-tunes next to each other is the more useful
+view:
+
+```
+base -> any fine-tune       +14 to +17     clearly real
+between the fine-tunes      0 to 2.5       one marginal, two null
+```
+
+```
+r8 vs r16, both 2 epochs    net +11   p = 0.305
+r16_e1 vs r16_e2            net +26   p = 0.033
+r16_e1 vs r8_e2             net +15   p = 0.210
+```
+
+As far as this benchmark can tell, the three fine-tuned models are the
+same model. What mattered was fine-tuning at all. Rank, epochs and
+example rows are noise or close to it, and I'd have guessed otherwise
+before running them - rank especially, since it's the first knob
+everyone reaches for.
+
+### By query complexity
+
+```
+                  n     base   r8_e2  r16_e1  r16_e2
+single table    544    67.8%   82.4%   81.4%   80.7%
+one join        284    49.3%   67.3%   64.4%   73.9%
+multi-join       47    14.9%   29.8%   25.5%   31.9%
+nested          159    40.9%   56.0%   56.0%   56.0%
+```
+
+Nested queries land on exactly 56.0% for all three models, which is 89
+of 159 each. Three runs hitting the same count could be luck, but it's
+odd enough to be worth a look.
