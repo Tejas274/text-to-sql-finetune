@@ -45,6 +45,10 @@ Baselines, no adapter:
 | Qwen2.5-Coder-1.5B-Instruct | 47.9% | 56.2% | 54.5%  |
 | Qwen2.5-1.5B-Instruct       | 39.1% | 47.3% | 45.5%  |
 
+The L1rows column looks like a drop of about 1.7 points, but it does
+not survive a significance test. See "Example rows in the schema"
+below - treat that column as no measurable effect, not as a penalty.
+
 ## Training one
 
 ```bash
@@ -188,3 +192,39 @@ Both runs used a Tesla T4 in fp16, same seed, same data order. The
 only config difference is `epochs`, which also halves the cosine
 schedule length and the warmup (51 steps -> 25), since `warmup_ratio`
 is a fraction of the run.
+
+## Example rows in the schema
+
+`L1rows` puts three sample rows per table into the schema block. I tried
+it on the base model early on, saw a 1.75 point drop, and wrote it off.
+After fine-tuning I ran it again and got +1.6, so the sign flipped.
+
+```
+                 L1       L1rows    delta
+base           56.2%      54.5%     -1.6
+fine-tuned     72.8%      74.4%     +1.5
+```
+
+For about ten minutes I thought this was the most interesting thing in
+the project - a prompt change that hurts a base model and helps a tuned
+one. Then I ran McNemar on it and neither direction survives:
+
+```
+             rows fixed   rows broke   net   p
+base              67          84       -17   0.193
+fine-tuned        49          33       +16   0.098
+```
+
+Something like a hundred questions swap answers each way, and what's
+left over is noise. So the -1.75 I put in the baseline table shouldn't
+have been there as a number, and I've gone back and softened it. Same
+goes for the +1.6.
+
+The one thing that does look consistent is which bucket moves. Errors
+drop 82 to 67, wrong answers stay flat at 199 and 198. Rows seem to help
+the query run, not help it be right, which makes sense - seeing
+`'North America'` in a column tells you how to write the comparison but
+says nothing about whether you picked the right column.
+
+They also cost about 28% more time (20.5 min vs 16.0 across dev) since
+the prompts get longer. Not using them.
