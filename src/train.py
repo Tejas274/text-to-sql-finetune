@@ -106,9 +106,15 @@ def main():
     ap.add_argument("--config", required=True)
     ap.add_argument("--limit", type=int, default=None,
                     help="train on only the first N examples - for a quick check")
+    ap.add_argument("--out", default=None,
+                    help="override output_dir from the config. Colab's local "
+                         "disk is wiped when the session ends, so point this "
+                         "at a Drive folder there.")
     args = ap.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
+    if args.out:
+        cfg["output_dir"] = args.out
     print(json.dumps(cfg, indent=2, default=str))
 
     if torch.backends.mps.is_available():
@@ -207,7 +213,12 @@ def main():
         # small gradients do not underflow to zero. No-op off fp16.
         fp16=(dtype == torch.float16),
         logging_steps=20,
-        save_strategy="no",             # we save once, by hand, at the end
+        # Colab kills idle sessions after about 90 minutes and wipes the
+        # machine. Saving only at the end means a session death costs the
+        # whole run, so checkpoint periodically and keep the last two.
+        save_strategy="steps",
+        save_steps=200,
+        save_total_limit=2,
         report_to=[],                   # no wandb
         seed=cfg["seed"],
         use_cpu=(device == "cpu"),
