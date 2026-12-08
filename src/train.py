@@ -110,6 +110,10 @@ def main():
                     help="override output_dir from the config. Colab's local "
                          "disk is wiped when the session ends, so point this "
                          "at a Drive folder there.")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue from the newest checkpoint in output_dir, "
+                         "restoring weights, optimizer state, LR position and "
+                         "place in the data. Use after a killed Colab session.")
     args = ap.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
@@ -232,7 +236,10 @@ def main():
     )
 
     t0 = time.time()
-    trainer.train()
+    # True makes the Trainer find the newest checkpoint-* in output_dir
+    # itself. None means start from scratch - note that False would be
+    # taken as "a checkpoint path" and is not the same thing.
+    trainer.train(resume_from_checkpoint=args.resume or None)
     mins = (time.time() - t0) / 60
 
     os.makedirs(cfg["output_dir"], exist_ok=True)
