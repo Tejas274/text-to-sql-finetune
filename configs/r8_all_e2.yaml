@@ -1,0 +1,35 @@
+# Ablation: rank 8 instead of 16.
+#
+# Identical to r16_all.yaml except rank and alpha. alpha moves with
+# rank on purpose: the adapter contributes (alpha / rank) x its raw
+# output, so holding alpha = 2 x rank keeps that multiplier at 2 in
+# both runs and leaves the learning rate calibrated. Halving rank
+# while leaving alpha at 32 would double the multiplier, and the
+# comparison would confound capacity with signal strength.
+#
+# Question: rank 16 gives the adapter 18.5M parameters, rank 8 gives
+# it 9.2M. Is the extra capacity doing anything, or is this task - 140
+# schemas, one SQL dialect - small enough that 9.2M is already plenty?
+model:            Qwen/Qwen2.5-Coder-1.5B-Instruct
+train_file:       data/train_L1.jsonl
+output_dir:       adapters/r8_all_e2
+
+# LoRA. These two lines are the variables under test.
+rank:             8          # r16_all.yaml is 16
+alpha:            16         # r16_all.yaml is 32
+dropout:          0.05
+target_modules:   all-linear
+
+# Everything below is unchanged from r16_all.yaml.
+learning_rate:    2.0e-4
+epochs:           2
+batch_size:       1
+grad_accum:       8
+sequence_length:  2400
+
+warmup_ratio:     0.03
+weight_decay:     0.01
+lr_scheduler:     cosine
+
+mask_prompt:      true
+seed:             42
