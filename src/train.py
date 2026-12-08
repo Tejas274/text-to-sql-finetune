@@ -121,7 +121,15 @@ def main():
         # degraded from 16 s/step to 167 s/step.
         dtype = torch.bfloat16
     elif torch.cuda.is_available():
-        device, dtype = "cuda", torch.bfloat16
+        device = "cuda"
+        # Native bf16 needs Ampere (compute capability 8.0+). Older cards
+        # report bf16 as "supported" because torch can emulate it, but
+        # emulation is slow. Measured on a T4 (cc 7.5), one 4096x4096
+        # matmul: fp16 6.4 ms, fp32 33.5 ms, bf16 56.6 ms - emulated bf16
+        # is worse than full precision. fp16 needs a gradient scaler,
+        # which does exist on CUDA.
+        major, _ = torch.cuda.get_device_capability()
+        dtype = torch.bfloat16 if major >= 8 else torch.float16
     else:
         device, dtype = "cpu", torch.float32
     print(f"\ndevice {device}  dtype {dtype}")
@@ -151,6 +159,15 @@ def main():
     # - this line fixes that. Without it, checkpointing silently does
     # nothing and you run out of memory anyway.
     model.enable_input_require_grads()
+    # The gradient scaler refuses to unscale fp16 gradients
+    # ("Attempting to unscale FP16 gradients"), and an fp16 weight near
+    # 1.0 cannot even represent a 2e-4 update - it rounds straight back.
+    # So the trainable parameters stay fp32 while the frozen base is
+    # fp16: 18.5M * 4 bytes = 74 MB, against 3.1 GB saved on the base.
+    if dtype == torch.float16:
+        for prm in model.parameters():
+            if prm.requires_grad:
+                prm.data = prm.data.float()
     model.print_trainable_parameters()
     model = model.to(device)
 
@@ -186,6 +203,9 @@ def main():
         # Without this, a 2400-token sequence through 28 layers in
         # fp32 needs ~30 GB of activations and MPS runs out.
         gradient_checkpointing=True,
+        # Mixed precision: compute in fp16, with a gradient scaler so
+        # small gradients do not underflow to zero. No-op off fp16.
+        fp16=(dtype == torch.float16),
         logging_steps=20,
         save_strategy="no",             # we save once, by hand, at the end
         report_to=[],                   # no wandb
