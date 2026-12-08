@@ -32,7 +32,7 @@ tokenizer files              copied from the base model
 
 | adapter              | rank | modules | epochs | trained on      | dev L1    | asks |
 | -------------------- | ---- | ------- | ------ | --------------- | --------- | ---- |
-| `r16_all_e2`         | 16   | all     | 2      | Colab T4, 2h21m | _pending_ | does fine-tuning beat the base model? |
+| `r16_all_e2`         | 16   | all     | 2      | Colab T4, 2h21m | **72.8%** | does fine-tuning beat the base model? **yes, +16.6** |
 | `r16_all_e1`         | 16   | all     | 1      | -               | -         | does the second epoch earn its place? |
 | `r8_all_e2`          | 8    | all     | 2      | -               | -         | is rank 16 worth double rank 8? |
 | `r16_qv_e2`          | 16   | qv      | 2      | -               | -         | do the MLP adapters pay for themselves? |
@@ -72,3 +72,60 @@ python src/run_eval.py \
   --harness L1 --split dev \
   --out results/qwen15b_r16all_e2_L1.jsonl
 ```
+
+## Result: r16_all_e2
+
+Spider dev, 1,034 questions, L1 harness, execution accuracy.
+
+```
+base Qwen2.5-Coder-1.5B      56.2%
++ LoRA r16 all-linear 2ep    72.8%
+                             +16.6
+```
+
+### Where the gain came from
+
+```
+            base   tuned   change
+correct      581     753    +172
+wrong        197     199      +2
+error        256      82    -174
+```
+
+`wrong` barely moved. The model is not noticeably better at choosing
+the right query logic - it produces about as many queries that run and
+return the wrong rows. Essentially the entire gain is broken SQL
+becoming correct SQL.
+
+One error type accounts for most of it:
+
+```
+no such column        234  ->   72      -69%
+no such table          13  ->    7
+misuse of aggregate     7  ->    1
+```
+
+This matches the pre-training failure analysis, where 91.4% of baseline
+errors were `no such column`. The fine-tune did not teach the model
+SQL - it already knew SQL, with 0 syntax errors at baseline. It taught
+it to keep track of which columns belong to which table.
+
+### By query complexity
+
+```
+                  n     base    tuned   delta
+single table    544    67.8%    80.7%   +12.9
+one join        284    49.3%    73.9%   +24.6
+multi-join       47    14.9%    31.9%   +17.0
+nested          159    40.9%    56.0%   +15.1
+```
+
+Single joins gained most, which fits the diagnosis: a join is exactly
+where you must know which table owns which column. Multi-join more
+than doubled but remains weak at 31.9%.
+
+### Caveat
+
+These are dev-set numbers, and from here on every choice - rank,
+target modules, epochs - is made by looking at these same 1,034
+questions. The test split stays sealed until the choosing stops.
