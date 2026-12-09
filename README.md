@@ -166,6 +166,79 @@ treated it as a real effect. Re-testing on the fine-tuned model gave
 +1.6, and McNemar says neither is distinguishable from noise. I've
 corrected it.
 
+## Retry on error
+
+If the query crashes, hand the model its own query plus the SQLite
+error and ask it to fix it. One extra attempt, nothing else changed.
+
+```
+              before   after   delta   fixed  broke      p
+base           56.2%   59.3%   +3.1      32      0   0.0000
+fine-tuned     72.8%   74.1%   +1.3      13      0   0.0009
+```
+
+The `broke` column is the interesting one. Zero, both times, and not
+by luck - retry only fires on queries that already failed to run, so
+there's nothing working for it to damage. It's the only change I
+tested that can't make things worse, and the only one that clears
+p=0.05 without argument.
+
+It only fires on `error` and `timeout`, never on a query that ran and
+returned the wrong rows. Spotting a wrong answer needs the gold query,
+and a deployed system doesn't have one - retrying on `wrong` would
+mean using the test labels at inference time. That caps this at the 82
+errors the fine-tuned model has left, so 7.9 points was the ceiling
+and it got 1.3 of them.
+
+I expected the fine-tuned model to be worse at this. It's been
+specialised on one prompt shape 6,900 times, and the repair prompt is
+a format it has never seen, so I thought it would ignore the error and
+repeat itself. It does the opposite:
+
+```
+                   regenerated the same query    error -> correct
+base                    119/256   (46%)              12.5%
+fine-tuned               22/82    (27%)              15.9%
+```
+
+The fine-tuned model changes its answer more often and converts more
+of its errors. The base model gains more points only because it had
+256 errors to work with instead of 82.
+
+Most retries still fail - 73.8% of the base model's and 57.3% of the
+fine-tuned one's end in another error. One retry fixes roughly one
+failure in seven.
+
+## Model or harness
+
+Every change measured, grouped by which side it sits on.
+
+| side    | change                  | delta | verdict               |
+| ------- | ----------------------- | ----- | --------------------- |
+| harness | schema format L0 -> L1  | +8.3  | large, free           |
+| harness | example rows            | ~0    | null (p=0.19 / 0.10)  |
+| harness | retry on error          | +1.3  | small, certain, no risk |
+| model   | code pretraining        | +9.0  | large, costs a model swap |
+| model   | fine-tuning             | +16.6 | largest               |
+| model   | rank 8 -> 16            | +1.0  | null (p=0.31)         |
+| model   | 1 epoch -> 2            | +2.5  | marginal (p=0.03)     |
+
+The model side wins on magnitude. Fine-tuning is twice the biggest
+harness effect.
+
+The harness wins on effort. Rewriting the schema template took an
+afternoon and bought 8.3 points; the fine-tune took a dataset, a
+training script, two hours of GPU and a 74 MB artifact to deploy, for
+16.6. And the single most quotable number in the project is that
+Qwen2.5-Coder at L0 scores 47.9% while plain Qwen at L1 scores 47.3%
+- a careless harness threw away the entire advantage of a better
+model.
+
+What surprised me is how little the fiddly decisions mattered. Of the
+seven changes above, two are large, one is marginal, three are null,
+and one is small but reliable. Most of the effort went into the three
+nulls.
+
 ## Limitations
 
 **Spider's gold queries are not all correct.** Four questions had
@@ -218,11 +291,11 @@ settings and the result for each one.
 
 ## What's next
 
-A retry harness that feeds the SQLite error back to the model and asks
-it to fix its own query. It can only fire on errors, never on wrong
-answers - a deployed system has no gold answer to compare against - so
-it's capped at the 82 errors still left, 7.9 points.
+Self-consistency sampling: generate several queries per question,
+execute each, return the result set that comes up most often. Unlike
+retry, that can touch the ~200 answers that run but return the wrong
+rows, which is now the largest remaining bucket.
 
-After that, self-consistency sampling, and the same 1,034 questions
-through a frontier model so the comparison is measured rather than
-cited.
+Then the same 1,034 questions through a frontier model on this same
+harness and scorer, with cost per thousand queries alongside the
+accuracy, so the comparison is measured rather than cited.
