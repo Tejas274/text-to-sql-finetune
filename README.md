@@ -21,6 +21,11 @@ rank, number of epochs, and how much of the database to show. One came
 out marginal, two came out as nothing, and one of the nulls was me
 correcting a number I'd already written down as a finding.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tradeoff-dark.svg">
+  <img alt="Accuracy against cost per thousand queries. The fine-tuned 1.5B rises from 56.2% to 74.1% at no per-query cost; Claude Haiku reaches 78.1% at $0.10, Sonnet 83.0% at $2.06, Opus 92.6% at $4.14." src="docs/tradeoff-light.svg">
+</picture>
+
 There's a side-by-side page in `docs/examples.html` showing what each
 model actually wrote for five of the questions, which is more use than
 any of the tables below if you want to see how they fail rather than
@@ -322,6 +327,11 @@ crashes is visible and a query that quietly returns the wrong rows
 isn't.
 
 ### Where a 1.5B actually competes
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/complexity-dark.svg">
+  <img alt="Accuracy by query shape for four models. The fine-tuned 1.5B leads Haiku on single-join queries, 74% to 68%, and trails badly on multi-join, 32% to 68%, and nested, 56% to 77%." src="docs/complexity-light.svg">
+</picture>
 
 ```
                  n      LoRA    Haiku   Sonnet    Opus
