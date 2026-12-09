@@ -209,6 +209,59 @@ Most retries still fail - 73.8% of the base model's and 57.3% of the
 fine-tuned one's end in another error. One retry fixes roughly one
 failure in seven.
 
+## Self-consistency, and why it doesn't work here
+
+The idea: generate five queries instead of one, run all five, return
+the result set that comes up most often. It targets the ~200 answers
+that run but return the wrong rows, which retry can't touch.
+
+Before building the voting logic I measured whether there was anything
+to vote on - 60 failures sampled at random across 14 databases, five
+samples each at temperature 0.7.
+
+```
+oracle@5     correct answer was generated at all    14/60   23.3%
+majority@5   correct answer won the vote             0/60    0.0%
+             generated but outvoted                 14/14
+```
+
+Zero. Every time the model produced the right answer, the vote threw
+it away.
+
+The reason is in how concentrated the votes were. On most questions
+four or five of the five samples agreed with each other:
+
+```
+5 samples identical     22/60   36.7%
+4 of 5 agreeing         ~20/60
+```
+
+When this model is wrong, it is wrong the same way four times out of
+five, and the correct answer turns up once as the minority.
+
+That breaks the assumption the whole technique rests on. Self-consistency
+works when errors are random - scattered in different directions, so the
+one thing the samples agree on is the truth. Here it's inverted. The
+error is what they agree on and the truth is the outlier.
+
+It follows from the fine-tune. 6,900 examples of one prompt shape
+producing one SQL shape gives you a model with very sharp output
+distributions. That confidence is what you want when it's right, and
+it's exactly why voting can't rescue it when it isn't. The same
+property showed up in the retry run, where the model regenerated a
+byte-identical query 27% of the time with an error message sitting in
+the prompt.
+
+The 23.3% oracle figure does say the headroom is real - a better
+selector might reach some of it, maybe by preferring samples that
+execute without error. But the ceiling is 23% of 281 failures, about
+6 points at absolute best, and majority voting gets none of it. I
+stopped here rather than build it.
+
+Metric definitions, since the naming isn't fully standard:
+`oracle@k` is whether the correct result appeared among the k samples,
+`majority@k` is whether it won the vote.
+
 ## Model or harness
 
 Every change measured, grouped by which side it sits on.
@@ -218,6 +271,7 @@ Every change measured, grouped by which side it sits on.
 | harness | schema format L0 -> L1  | +8.3  | large, free           |
 | harness | example rows            | ~0    | null (p=0.19 / 0.10)  |
 | harness | retry on error          | +1.3  | small, certain, no risk |
+| harness | self-consistency        | 0     | fails - the error is the majority |
 | model   | code pretraining        | +9.0  | large, costs a model swap |
 | model   | fine-tuning             | +16.6 | largest               |
 | model   | rank 8 -> 16            | +1.0  | null (p=0.31)         |
@@ -291,11 +345,6 @@ settings and the result for each one.
 
 ## What's next
 
-Self-consistency sampling: generate several queries per question,
-execute each, return the result set that comes up most often. Unlike
-retry, that can touch the ~200 answers that run but return the wrong
-rows, which is now the largest remaining bucket.
-
-Then the same 1,034 questions through a frontier model on this same
-harness and scorer, with cost per thousand queries alongside the
-accuracy, so the comparison is measured rather than cited.
+The same 1,034 questions through a frontier model on this harness and
+this scorer, with cost per thousand queries next to the accuracy, so
+the comparison is measured rather than cited from a leaderboard.
