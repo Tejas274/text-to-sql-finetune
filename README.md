@@ -21,8 +21,14 @@ rank, number of epochs, and how much of the database to show. One came
 out marginal, two came out as nothing, and one of the nulls was me
 correcting a number I'd already written down as a finding.
 
-Everything here comes out of `src/run_eval.py`, and the raw
-per-question results are in `results/`.
+I also ran Claude Haiku, Sonnet and Opus through the same harness and
+the same scorer, so the comparison is measured rather than quoted off a
+leaderboard. My model reaches 79% of Opus's accuracy for no per-query
+cost - and loses to Haiku by 5.3 points at ten cents per thousand
+queries. Both of those are in here.
+
+Everything comes out of `src/run_eval.py`, and the raw per-question
+results are in `results/`.
 
 ## How it's measured
 
@@ -262,6 +268,126 @@ Metric definitions, since the naming isn't fully standard:
 `oracle@k` is whether the correct result appeared among the k samples,
 `majority@k` is whether it won the vote.
 
+## How it compares to frontier models
+
+Same 1,034 questions, same prompt template, same scorer. The only thing
+that changes is which model answers - no system prompt, no tools,
+thinking off where the API allows it.
+
+```
+                          accuracy   $/1,000 queries
+base Qwen2.5-Coder 1.5B     56.2%        free
++ LoRA (mine)               72.8%        free
++ LoRA + retry              74.1%        free
+Claude Haiku 5.5            78.1%        $0.10
+Claude Sonnet 5.5           83.0%        $2.06
+Claude Opus 5.5             92.6%        $4.14
+```
+
+My fine-tuned 1.5B gets to 79% of Opus's accuracy and runs on a laptop.
+That's the good version of the result.
+
+Here's the less comfortable one. Haiku beats it by 5.3 points for ten
+cents per thousand queries. I spent two hours of GPU time, built a
+training pipeline and now have a 74 MB artifact to keep track of, and
+an API call with three lines of code does better. If the only thing you
+care about is accuracy per unit of effort, the honest advice is don't
+bother fine-tuning a 1.5B for this.
+
+What the local model does buy you is unrelated to accuracy: nothing
+leaves the machine, there's no per-query cost, no rate limit, and no
+dependency on someone else's uptime. Those are real reasons, and
+they're the ones to use. "It's more accurate" isn't available.
+
+### The error profile is completely different
+
+```
+                 correct   wrong   error
++ LoRA (mine)       753     199      82
+Claude Haiku        808     225       1
+Claude Opus         958      76       0
+```
+
+Haiku gets more answers wrong than my model does, 225 against 199. It
+just never writes SQL that fails to run - one invalid query in 1,034.
+
+So the two fail in different ways. Mine breaks. Haiku misunderstands.
+Worth knowing if you're choosing between them, because a query that
+crashes is visible and a query that quietly returns the wrong rows
+isn't.
+
+### Where a 1.5B actually competes
+
+```
+                 n      LoRA    Haiku   Sonnet    Opus
+single         544     80.7%    84.4%    86.2%   93.9%
+one join       284     73.9%    68.3%    77.1%   89.8%
+multi-join      47     31.9%    68.1%    85.1%   93.6%
+nested         159     56.0%    77.4%    81.8%   93.1%
+```
+
+One row stands out. On single-join queries my model beats Haiku, 73.9%
+to 68.3%. That's the only place anything here beats a frontier model,
+and it's exactly the category the fine-tune was shown to fix.
+
+Everywhere else it loses badly. Multi-join is 31.9% against Haiku's
+68.1%, nested is 56.0% against 77.4%. Those need the model to hold
+several tables and a subquery in its head at once, and 6,900 examples
+of schema-reading doesn't teach that.
+
+So the fine-tune bought a narrow, real specialisation and nothing else.
+It learned to track columns across two tables. It did not get smarter.
+
+### Caveats on these four rows
+
+The local runs use greedy decoding and give the same answer every time.
+`anthropic` 2.17.0 has no temperature parameter - it was removed from
+the API surface - so the API runs use whatever the service defaults to
+and are not reproducible in the same way. Two runs of Haiku could
+differ by a few questions.
+
+Thinking is off for Haiku and Sonnet. Opus 5.5 has no off switch; the
+closest available is adaptive thinking at `effort: low`, which is what
+its row uses. So Opus may be doing some reasoning the other three
+aren't.
+
+## The benchmark has a ceiling below 100%
+
+While checking why Opus got 76 questions wrong, 7 of them turned out
+not to be wrong.
+
+```sql
+-- gold, returns []
+select cell_mobile_number from students
+where first_name = 'timmothy' and last_name = 'ward'
+
+-- Opus, returns [('(096)889-8954x524',)]
+SELECT cell_mobile_number FROM Students
+WHERE first_name = 'Timmothy' AND last_name = 'Ward'
+```
+
+Some of Spider's dev gold queries have been lowercased, string literals
+included. SQLite's `=` is case-sensitive, so those queries match nothing
+and the answer key is empty.
+
+```
+gold queries entirely in lowercase          44/1034   4.3%
+  ...containing a quoted lowercase literal  13
+  ...where the gold query returns nothing    8
+```
+
+At least 8 questions can't be answered correctly by anyone, so the real
+ceiling is 99.2% or lower. "At least" because this check only catches
+golds that return nothing - one returning wrong-but-non-empty rows
+wouldn't show up.
+
+Adjusting for it, Opus is at 958/1026 = 93.4% of the questions that
+have a valid answer.
+
+It doesn't change any conclusion here, since every model was scored the
+same way. It does mean small gaps between systems should be read
+carefully, and that 100% was never the target.
+
 ## Model or harness
 
 Every change measured, grouped by which side it sits on.
@@ -345,6 +471,14 @@ settings and the result for each one.
 
 ## What's next
 
-The same 1,034 questions through a frontier model on this harness and
-this scorer, with cost per thousand queries next to the accuracy, so
-the comparison is measured rather than cited from a leaderboard.
+A 7B fine-tune, as a stated extension rather than a fix. The complexity
+table says where the gap is: I lose 36 points to Haiku on multi-join
+and 21 on nested, and those need the model to hold several things in
+its head at once. That's capability, which scales with parameters, and
+fine-tuning doesn't add it. My guess is 82-86%, which would beat Haiku
+and put Sonnet in reach. Opus at 92.6% is a different tier.
+
+The cost: 14 GB in fp16, so a T4 can't train it and my laptop can't
+comfortably evaluate it. That row would be measured on different
+hardware from every other number here, which is worth a footnote if I
+do it.

@@ -118,25 +118,64 @@ def generate(model, tokenizer, device, prompt):
 def make_api_generator(model_id, usage):
     """Returns a prompt -> (raw, sql) function that calls the Claude API.
 
-    Deliberately minimal: no system prompt, no tools, temperature 0. The
-    model gets exactly the same text a local model would get, so the
-    comparison is about the model rather than about who had the better
-    scaffolding.
+    Deliberately minimal: no system prompt, no tools, no effort setting.
+    The model gets exactly the same text a local model would get, so a
+    difference in score is a difference in model rather than a
+    difference in scaffolding.
 
-    temperature=0 for the same reason the local runs use greedy decoding
-    - the number should be the same if you run it twice. The API is not
-    guaranteed bit-identical across calls even at 0, so it is closer to
-    "as deterministic as we can ask for" than to a promise.
+    One asymmetry worth knowing about when reading these numbers. The
+    local runs use greedy decoding, so they give the same answer every
+    time. anthropic 2.17.0 has no temperature parameter - it was removed
+    from the API surface - so these runs use whatever the service
+    defaults to and are not guaranteed reproducible. Two runs of the
+    same model could differ by a few questions. That is a real
+    limitation of the comparison, not something to paper over.
     """
     import anthropic
     client = anthropic.Anthropic(max_retries=5)   # SDK backs off on 429/5xx
 
+    # How to ask a model not to think, in descending order of preference.
+    # There is no single setting that works across the family, and the
+    # API tells you which one it wants:
+    #   Haiku 5.5   accepts "disabled"
+    #   Sonnet 5.5  wants "between_tools" - it does not reason before
+    #               answering anyway, and what looks like thinking is the
+    #               notes it writes between tool calls
+    #   Opus 5.5    has no off switch; "adaptive" with effort "low" is as
+    #               close as it gets
+    # Rather than hardcode a lookup that goes stale when models change,
+    # try each in turn on the first call and keep whichever is accepted.
+    THINKING_OFF = [
+        {"thinking": {"type": "disabled"}},
+        {"thinking": {"type": "between_tools"}},
+        {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},
+        {},                                   # last resort: whatever it defaults to
+    ]
+    chosen = {}
+
     def gen(prompt):
-        msg = client.messages.create(
-            model=model_id,
-            max_tokens=MAX_NEW_TOKENS,
-            temperature=0,
-            messages=[{"role": "user", "content": prompt}])
+        for cfg in ([chosen["cfg"]] if chosen else THINKING_OFF):
+            try:
+                msg = client.messages.create(
+                    model=model_id,
+                    # Not MAX_NEW_TOKENS. That is 256, a generous ceiling
+                    # for a local model answering in ~15 tokens of SQL, but
+                    # it is a cap and not a reservation - raising it costs
+                    # nothing unless the tokens are used. At 256, 8.5% of
+                    # answers came back truncated to '```sql\nSELEC'.
+                    max_tokens=1024,
+                    messages=[{"role": "user", "content": prompt}],
+                    **cfg)
+            except anthropic.BadRequestError as e:
+                if "thinking" not in str(e).lower():
+                    raise
+                continue                      # try the next way of asking
+            if not chosen:
+                chosen["cfg"] = cfg
+                print(f"  thinking config accepted: {cfg or 'model default'}")
+            break
+        else:
+            raise RuntimeError(f"no usable thinking config for {model_id}")
         usage["input"] += msg.usage.input_tokens
         usage["output"] += msg.usage.output_tokens
         raw = "".join(b.text for b in msg.content if b.type == "text")
