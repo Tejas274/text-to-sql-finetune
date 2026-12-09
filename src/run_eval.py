@@ -21,10 +21,29 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from schema import compact_schema, create_schema, create_schema_with_rows
-from template import format_prompt, extract_sql, MAX_NEW_TOKENS
+from template import format_prompt, format_repair, extract_sql, MAX_NEW_TOKENS
 from execute import score_one
 
 DATA = "data/spider_data"
+
+# Outcomes that justify a second attempt. Both are things a deployed
+# system can see for itself: the database threw, or it took too long.
+# "wrong" is deliberately not here - spotting a wrong answer needs the
+# gold query, which no real system has, so retrying on it would mean
+# using the test labels at inference time and reporting a number that
+# cannot be reproduced in production.
+RETRY_ON = {"error", "timeout"}
+
+# USD per million tokens, from platform.claude.com/docs/en/about-claude/pricing
+# as of 2026-12-09. Only used to print an estimated cost at the end of a
+# run - check the console for the real figure. Prices change; if this
+# table is stale the accuracy numbers are still fine, only the cost line
+# is wrong.
+PRICES = {
+    "claude-haiku-5-5":  (0.10,  0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5":   (4.00, 20.00),
+}
 
 # The harness levels. The only difference between them is how much of
 # the database we describe - the instruction and everything else stays
@@ -81,9 +100,59 @@ def build_input(tokenizer, prompt):
     return prompt
 
 
+def generate(model, tokenizer, device, prompt):
+    """One greedy pass. Returns the raw text and the SQL pulled out of it."""
+    text = build_input(tokenizer, prompt)
+    inputs = tokenizer(text, return_tensors="pt").to(device)
+    with torch.no_grad():
+        out = model.generate(
+            **inputs,
+            max_new_tokens=MAX_NEW_TOKENS,
+            do_sample=False,                     # greedy - same answer every run
+            pad_token_id=tokenizer.eos_token_id)
+    raw = tokenizer.decode(out[0][inputs["input_ids"].shape[1]:],
+                           skip_special_tokens=True)
+    return raw, extract_sql(raw)
+
+
+def make_api_generator(model_id, usage):
+    """Returns a prompt -> (raw, sql) function that calls the Claude API.
+
+    Deliberately minimal: no system prompt, no tools, temperature 0. The
+    model gets exactly the same text a local model would get, so the
+    comparison is about the model rather than about who had the better
+    scaffolding.
+
+    temperature=0 for the same reason the local runs use greedy decoding
+    - the number should be the same if you run it twice. The API is not
+    guaranteed bit-identical across calls even at 0, so it is closer to
+    "as deterministic as we can ask for" than to a promise.
+    """
+    import anthropic
+    client = anthropic.Anthropic(max_retries=5)   # SDK backs off on 429/5xx
+
+    def gen(prompt):
+        msg = client.messages.create(
+            model=model_id,
+            max_tokens=MAX_NEW_TOKENS,
+            temperature=0,
+            messages=[{"role": "user", "content": prompt}])
+        usage["input"] += msg.usage.input_tokens
+        usage["output"] += msg.usage.output_tokens
+        raw = "".join(b.text for b in msg.content if b.type == "text")
+        return raw, extract_sql(raw)
+
+    return gen
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--model", required=True)
+    p.add_argument("--model", default=None,
+                   help="a local HuggingFace model. Mutually exclusive with --api")
+    p.add_argument("--api", default=None,
+                   help="a Claude model id (claude-opus-5-5, claude-haiku-5-5, "
+                        "...) to call instead of running a model locally. Same "
+                        "prompt, same scorer - only the model differs.")
     p.add_argument("--adapter", default=None,
                    help="a trained LoRA adapter to bolt on")
     p.add_argument("--harness", default="L1", choices=list(HARNESS))
@@ -91,7 +160,17 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--limit", type=int, default=None,
                    help="only the first N questions - for a quick check")
+    p.add_argument("--retry", type=int, default=0,
+                   help="extra attempts after a query fails to RUN. The "
+                        "model is shown its own query and the SQLite error "
+                        "and asked to fix it. Never fires on a query that "
+                        "ran but returned the wrong rows - see RETRY_ON.")
     args = p.parse_args()
+
+    if bool(args.model) == bool(args.api):
+        p.error("give exactly one of --model (local) or --api (Claude API)")
+    if args.api and args.adapter:
+        p.error("--adapter only applies to a local model")
 
     questions = json.load(open(f"{DATA}/{args.split}.json"))
     if args.limit:
@@ -102,10 +181,16 @@ def main():
     db_dir = f"{DATA}/database" if args.split == "dev" else f"{DATA}/test_database"
     schema_for = HARNESS[args.harness]
 
-    model, tokenizer, device = load_model(args.model, args.adapter)
+    usage = {"input": 0, "output": 0}
+    if args.api:
+        print(f"calling {args.api} over the API")
+        gen = make_api_generator(args.api, usage)
+    else:
+        model, tokenizer, device = load_model(args.model, args.adapter)
+        gen = lambda prompt: generate(model, tokenizer, device, prompt)
 
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    counts, t0 = {}, time.time()
+    counts, t0, retried = {}, time.time(), 0
 
     # Append one line per question as we go, rather than holding
     # everything and writing at the end. A crash at question 900 then
@@ -113,26 +198,30 @@ def main():
     with open(args.out, "w") as f:
         for i, q in enumerate(questions):
             schema = schema_for(q["db_id"])
-            prompt = format_prompt(q["question"], schema)
-            text = build_input(tokenizer, prompt)
-
-            inputs = tokenizer(text, return_tensors="pt").to(device)
-            with torch.no_grad():
-                out = model.generate(
-                    **inputs,
-                    max_new_tokens=MAX_NEW_TOKENS,
-                    do_sample=False,                 # greedy - same answer every run
-                    pad_token_id=tokenizer.eos_token_id)
-
-            raw = tokenizer.decode(out[0][inputs["input_ids"].shape[1]:],
-                                   skip_special_tokens=True)
-            pred = extract_sql(raw)
-
             db_path = f"{db_dir}/{q['db_id']}/{q['db_id']}.sqlite"
+
+            raw, pred = gen(format_prompt(q["question"], schema))
             r = score_one(pred, q["query"], db_path)
 
+            # Keep what the first attempt did before any retry overwrites
+            # it. Without this you cannot tell whether retry fixed things,
+            # broke things, or both - only the net, which hides the churn.
+            first = {"first_outcome": r["outcome"], "first_sql": pred,
+                     "first_error": r.get("error")}
+            attempts = 1
+
+            while attempts <= args.retry and r["outcome"] in RETRY_ON:
+                raw, pred = gen(format_repair(q["question"], schema,
+                                               pred, r.get("error")))
+                r = score_one(pred, q["query"], db_path)
+                attempts += 1
+                retried += 1
+
             r.update({"idx": i, "db_id": q["db_id"],
-                      "question": q["question"], "raw": raw})
+                      "question": q["question"], "raw": raw,
+                      "attempts": attempts})
+            if args.retry:
+                r.update(first)
             f.write(json.dumps(r) + "\n")
             f.flush()                                 # survive a crash
 
@@ -150,6 +239,18 @@ def main():
     print(f"\n{n} questions in {(time.time()-t0)/60:.1f} min")
     for outcome, c in sorted(counts.items(), key=lambda x: -x[1]):
         print(f"  {outcome:12s} {c:5d}   {100*c/n:5.1f}%")
+    if args.api:
+        pin, pout = PRICES.get(args.api, (None, None))
+        print(f"\ntokens: {usage['input']:,} in, {usage['output']:,} out")
+        if pin:
+            cost = usage["input"]/1e6*pin + usage["output"]/1e6*pout
+            print(f"estimated cost: ${cost:.2f}  "
+                  f"(${cost/n*1000:.2f} per 1,000 questions)")
+        else:
+            print(f"no price on file for {args.api} - check the console")
+    if args.retry:
+        print(f"\n{retried} retries fired "
+              f"({100*retried/n:.1f}% of questions)")
     print(f"\nEXECUTION ACCURACY  {100*counts.get('correct',0)/n:.1f}%")
     print(f"written to {args.out}")
 

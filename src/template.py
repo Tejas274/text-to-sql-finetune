@@ -16,6 +16,30 @@ PROMPT_TEMPLATE = """You are an expert SQL analyst. Write a single SQLite query 
 ### SQL
 """
 
+# Shown to the model when its first query failed to run. Deliberately
+# the same shape as PROMPT_TEMPLATE - same headings, same instruction
+# style, ends on "### SQL" - so the second attempt isn't also a test of
+# whether the model can cope with an unfamiliar format.
+#
+# The error text is the whole point. "no such column: T1.name" tells
+# the model exactly what to fix; a bare "that was wrong" would not.
+REPAIR_TEMPLATE = """You are an expert SQL analyst. Your previous query failed to run. Fix it using only the tables and columns in the schema. Return only the corrected SQL, with no explanation.
+
+### Database schema
+{schema}
+
+### Question
+{question}
+
+### Your previous query
+{sql}
+
+### Error
+{error}
+
+### SQL
+"""
+
 # Generous ceiling. Generation stops at the end-of-sequence token, so a
 # well-behaved model never reaches this. It only bites on a rambling one.
 MAX_NEW_TOKENS = 256
@@ -28,6 +52,21 @@ def format_prompt(question, schema):
     """
     return PROMPT_TEMPLATE.format(schema=schema.strip(),
                                   question=question.strip())
+
+
+def format_repair(question, schema, sql, error):
+    """The second attempt, after the first query failed to run.
+
+    Only ever used for queries that errored. A query that ran but
+    returned the wrong rows looks identical to a correct one without
+    the gold answer to compare against, and a deployed system does not
+    have that - so retrying on "wrong" would be using the test labels
+    at inference time.
+    """
+    return REPAIR_TEMPLATE.format(schema=schema.strip(),
+                                  question=question.strip(),
+                                  sql=(sql or "(no query produced)").strip(),
+                                  error=str(error).strip())
 
 
 def format_example(question, schema, sql):
