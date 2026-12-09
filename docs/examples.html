@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Four Models, Five Questions</title>
+<meta name="claude:search" content="A side-by-side comparison of SQL written by a fine-tuned 1.5B model and by Claude Haiku, Sonnet and Opus, for five questions from the Spider benchmark. Each example shows every model's query, whether it ran, and what it got wrong. Reads like a code review or a diff of model outputs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one column, each question a stack of answers that read like a
+   diff. Type from IBM Plex - the family grew up around data terminals,
+   which is where SQL lives. */
+:root{
+  --bg:#fbfaf8; --panel:#ffffff; --line:#e3e0da; --fg:#1c1b19;
+  --muted:#6b675f; --accent:#0f6b63;
+  --ok:#1b6b3a; --ok-bg:#e8f3ec; --bad:#8a5a00; --bad-bg:#fbf1dd;
+  --err:#9b2c2c; --err-bg:#fbeaea;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#16181a; --panel:#1e2124; --line:#2e3338; --fg:#e8e6e2;
+  --muted:#9aa0a6; --accent:#4fd6c6;
+  --ok:#7fd6a0; --ok-bg:#15291e; --bad:#e3b465; --bad-bg:#2a2214;
+  --err:#f0908f; --err-bg:#2c1a1a; color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --bg:#16181a; --panel:#1e2124; --line:#2e3338; --fg:#e8e6e2;
+  --muted:#9aa0a6; --accent:#4fd6c6;
+  --ok:#7fd6a0; --ok-bg:#15291e; --bad:#e3b465; --bad-bg:#2a2214;
+  --err:#f0908f; --err-bg:#2c1a1a; color-scheme:dark;
+}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);
+  font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.wrap{max-width:62rem;margin:0 auto;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:3.5rem 4rem}
+.masthead{border-bottom:2px solid var(--fg);padding-bottom:2rem;margin-bottom:3rem}
+.eyebrow{font-family:var(--mono);font-size:.75rem;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--muted);margin:0 0 .75rem}
+h1{font-size:clamp(1.9rem,5vw,2.9rem);line-height:1.08;margin:0 0 1rem;
+  font-weight:600;letter-spacing:-.02em;text-wrap:balance}
+.standfirst{max-width:38rem;color:var(--muted);margin:0 0 2rem;font-size:1.05rem}
+.scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:1px;
+  background:var(--line);border:1px solid var(--line)}
+.score{background:var(--panel);padding:.9rem 1rem;display:flex;flex-direction:column;gap:.15rem;min-width:0}
+.score.mine{background:color-mix(in srgb,var(--accent) 9%,var(--panel))}
+.sname{font-size:.8rem;color:var(--muted)}
+.sacc{font-family:var(--mono);font-size:1.4rem;font-variant-numeric:tabular-nums;font-weight:500}
+.scost{font-family:var(--mono);font-size:.75rem;color:var(--muted)}
+.case{margin-bottom:4rem}
+.kicker{font-family:var(--mono);font-size:.75rem;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--accent);margin:0 0 .5rem}
+h2{font-size:clamp(1.15rem,3vw,1.5rem);line-height:1.3;margin:0 0 .4rem;
+  font-weight:600;text-wrap:balance}
+.db{font-family:var(--mono);font-size:.78rem;color:var(--muted);margin:0 0 1rem}
+.db code{font-size:inherit}
+.note{max-width:40rem;color:var(--muted);margin:0 0 1.5rem}
+.answer{border:1px solid var(--line);border-radius:3px;background:var(--panel);
+  margin-bottom:.6rem;overflow:hidden;min-width:0}
+.answer.gold{border-color:var(--fg);border-width:1px}
+.answer.mine{border-left:3px solid var(--accent)}
+.who{display:flex;align-items:center;justify-content:space-between;gap:1rem;
+  padding:.55rem .9rem;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.label{font-size:.82rem;font-weight:500}
+.badge{font-family:var(--mono);font-size:.68rem;letter-spacing:.05em;
+  text-transform:uppercase;padding:.15rem .5rem;border-radius:2px;white-space:nowrap}
+.badge.ok{color:var(--ok);background:var(--ok-bg)}
+.badge.bad{color:var(--bad);background:var(--bad-bg)}
+.badge.err{color:var(--err);background:var(--err-bg)}
+pre{margin:0;padding:.8rem .9rem;overflow-x:auto;font-family:var(--mono);
+  font-size:.82rem;line-height:1.5;white-space:pre}
+.errline{font-family:var(--mono);font-size:.75rem;color:var(--err);
+  margin:0;padding:.5rem .9rem;border-top:1px solid var(--line);background:var(--err-bg)}
+footer{border-top:1px solid var(--line);padding-top:1.5rem;color:var(--muted);font-size:.9rem}
+footer p{max-width:40rem;margin:0}
+@media (max-width:560px){.scores{grid-template-columns:repeat(2,1fr)}}
+</style>
+<div class="wrap">
+<header class="masthead">
+<p class="eyebrow">Spider dev &middot; 1,034 questions &middot; execution accuracy</p>
+<h1>Four models, five questions</h1>
+<p class="standfirst">An accuracy table tells you one model is worse than another. It does not tell you how. These five questions are picked from the 1,034 because each one shows something a number cannot.</p>
+<div class="scores">
+<div class="score mine"><span class="sname">This 1.5B + LoRA</span><span class="sacc">72.8%</span><span class="scost">free / 1k</span></div>
+<div class="score"><span class="sname">Claude Haiku 5.5</span><span class="sacc">78.1%</span><span class="scost">$0.10 / 1k</span></div>
+<div class="score"><span class="sname">Claude Sonnet 5.5</span><span class="sacc">83.0%</span><span class="scost">$2.06 / 1k</span></div>
+<div class="score"><span class="sname">Claude Opus 5.5</span><span class="sacc">92.6%</span><span class="scost">$4.14 / 1k</span></div>
+</div>
+</header>
+<section class="case">
+<p class="kicker">Everyone gets the easy ones</p>
+<h2>How many singers do we have?</h2>
+<p class="db">database <code>concert_singer</code> &middot; question 0 of 1,034</p>
+<p class="note">Two thirds of Spider dev looks like this. A single table, no join, no aggregation to speak of. All four models answer it identically and the 1.5B is no worse than Opus. The benchmark is decided on the other third.</p>
+<div class="answer gold">
+<div class="who"><span class="label">Spider's answer key</span></div>
+<pre><code>SELECT count(*)
+FROM singer</code></pre>
+</div>
+<div class="answer mine">
+<div class="who"><span class="label">This 1.5B + LoRA</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT count(*)
+FROM singer</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Haiku 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT COUNT(*)
+FROM singer</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Sonnet 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT COUNT(*)
+FROM singer</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Opus 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT count(*)
+FROM singer</code></pre>
+</div>
+</section>
+<section class="case">
+<p class="kicker">Where the 1.5B beats Haiku</p>
+<h2>List singer names and number of concerts for each singer.</h2>
+<p class="db">database <code>concert_singer</code> &middot; question 35 of 1,034</p>
+<p class="note">Haiku uses a LEFT JOIN, which keeps singers who have never played a concert and counts them as having one. The fine-tuned model picks the inner join. This is the only category where anything here beats a frontier model - single-join queries, 73.9% against Haiku&#x27;s 68.3% - and it is exactly what the fine-tune was shown 6,900 examples of.</p>
+<div class="answer gold">
+<div class="who"><span class="label">Spider's answer key</span></div>
+<pre><code>SELECT T2.name , count(*)
+FROM singer_in_concert AS T1
+JOIN singer AS T2 ON T1.singer_id = T2.singer_id
+GROUP BY T2.singer_id</code></pre>
+</div>
+<div class="answer mine">
+<div class="who"><span class="label">This 1.5B + LoRA</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT T3.Name , COUNT(*)
+FROM singer_in_concert AS T1
+JOIN concert AS T2 ON T1.concert_id = T2.concert_id
+JOIN singer AS T3 ON T1.Singer_ID = T3.Singer_ID
+GROUP BY T3.Singer_ID</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Haiku 5.5</span><span class="badge bad">wrong rows</span></div>
+<pre><code>SELECT s.Name, COUNT(sic.concert_ID) AS concert_count
+FROM singer s
+LEFT JOIN singer_in_concert sic ON s.Singer_ID = sic.Singer_ID
+GROUP BY s.Singer_ID, s.Name</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Sonnet 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT s.Name, COUNT(*) AS num_concerts
+FROM singer s
+JOIN singer_in_concert sic ON s.Singer_ID = sic.Singer_ID
+GROUP BY s.Singer_ID, s.Name</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Opus 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT T2.Name, COUNT(*)
+FROM singer_in_concert AS T1
+JOIN singer AS T2 ON T1.Singer_ID = T2.Singer_ID
+GROUP BY T2.Singer_ID</code></pre>
+</div>
+</section>
+<section class="case">
+<p class="kicker">The 1.5B&#x27;s signature failure: over-joining</p>
+<h2>List all song names by singers above the average age.</h2>
+<p class="db">database <code>concert_singer</code> &middot; question 12 of 1,034</p>
+<p class="note">The answer is one table. The fine-tuned model joins to singer_in_concert anyway, looking for a column that lives somewhere else, and the query fails to run. Fine-tuning taught it that schemas have relationships; it did not teach it when to ignore them. 33 of its 82 remaining errors are this shape.</p>
+<div class="answer gold">
+<div class="who"><span class="label">Spider's answer key</span></div>
+<pre><code>SELECT song_name
+FROM singer
+WHERE age &gt; (SELECT avg(age)
+FROM singer)</code></pre>
+</div>
+<div class="answer mine">
+<div class="who"><span class="label">This 1.5B + LoRA</span><span class="badge err">failed to run</span></div>
+<pre><code>SELECT T2.song_name
+FROM singer AS T1
+JOIN singer_in_concert AS T2 ON T1.singer_id = T2.singer_id
+WHERE T1.age &gt; (SELECT avg(age)
+FROM singer)</code></pre>
+<p class="errline">no such column: T2.song_name</p>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Haiku 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT Song_Name
+FROM singer
+WHERE Age &gt; (SELECT AVG(Age)
+FROM singer)</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Sonnet 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT Song_Name
+FROM singer
+WHERE Age &gt; (SELECT AVG(Age)
+FROM singer)</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Opus 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT song_name
+FROM singer
+WHERE age &gt; (SELECT avg(age)
+FROM singer)</code></pre>
+</div>
+</section>
+<section class="case">
+<p class="kicker">Three tables is where it falls apart</p>
+<h2>Find the number of dog pets that are raised by female students (with sex F).</h2>
+<p class="db">database <code>pets_1</code> &middot; question 53 of 1,034</p>
+<p class="note">All three frontier models get this. The 1.5B joins the same three tables and still returns the wrong rows. On multi-join queries it scores 31.9% against Haiku&#x27;s 68.1% - the single widest gap in the whole comparison. Holding three tables at once is capability, and fine-tuning does not add it.</p>
+<div class="answer gold">
+<div class="who"><span class="label">Spider's answer key</span></div>
+<pre><code>SELECT count(*)
+FROM student AS T1
+JOIN has_pet AS T2 ON T1.stuid = T2.stuid
+JOIN pets AS T3 ON T2.petid = T3.petid
+WHERE T1.sex = &#x27;F&#x27;
+AND T3.pettype = &#x27;dog&#x27;</code></pre>
+</div>
+<div class="answer mine">
+<div class="who"><span class="label">This 1.5B + LoRA</span><span class="badge bad">wrong rows</span></div>
+<pre><code>SELECT count(*)
+FROM has_pet AS T1
+JOIN pets AS T2 ON T1.petid = T2.petid
+JOIN student AS T3 ON T1.stuid = T3.stuid
+WHERE T3.sex = &quot;F&quot;
+AND T2.pettype = &quot;Dog&quot;</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Haiku 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT COUNT(*)
+FROM Student AS T1
+JOIN Has_Pet AS T2 ON T1.StuID = T2.StuID
+JOIN Pets AS T3 ON T2.PetID = T3.PetID
+WHERE T1.Sex = &#x27;F&#x27;
+AND T3.PetType = &#x27;dog&#x27;</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Sonnet 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT COUNT(*)
+FROM Student s
+JOIN Has_Pet h ON s.StuID = h.StuID
+JOIN Pets p ON h.PetID = p.PetID
+WHERE s.Sex = &#x27;F&#x27;
+AND p.PetType = &#x27;dog&#x27;</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Opus 5.5</span><span class="badge ok">correct</span></div>
+<pre><code>SELECT count(*)
+FROM Student AS T1
+JOIN Has_Pet AS T2 ON T1.StuID = T2.StuID
+JOIN Pets AS T3 ON T2.PetID = T3.PetID
+WHERE T1.Sex = &#x27;F&#x27;
+AND T3.PetType = &#x27;dog&#x27;</code></pre>
+</div>
+</section>
+<section class="case">
+<p class="kicker">A question nobody can get right</p>
+<h2>What is the total population and average area of countries in the continent of North America whose area is bigger than 3000 ?</h2>
+<p class="db">database <code>world_1</code> &middot; question 810 of 1,034</p>
+<p class="note">Every model produced the same correct query and every one was marked wrong. The gold query searches for &quot;north america&quot; in lowercase; the column contains &#x27;North America&#x27;, and SQLite&#x27;s = is case-sensitive, so the answer key returns nulls. 44 of the 1,034 gold queries have been lowercased this way and at least 8 of them return nothing at all.</p>
+<div class="answer gold">
+<div class="who"><span class="label">Spider's answer key</span></div>
+<pre><code>select sum(population) , avg(surfacearea)
+from country
+where continent = &quot;north america&quot;
+and surfacearea &gt; 3000</code></pre>
+</div>
+<div class="answer mine">
+<div class="who"><span class="label">This 1.5B + LoRA</span><span class="badge bad">wrong rows</span></div>
+<pre><code>SELECT sum(population) , avg(surfacearea)
+FROM country
+WHERE continent = &quot;North America&quot;
+AND surfacearea &gt; 3000</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Haiku 5.5</span><span class="badge bad">wrong rows</span></div>
+<pre><code>SELECT SUM(Population) AS TotalPopulation, AVG(SurfaceArea) AS AverageArea
+FROM country
+WHERE Continent = &#x27;North America&#x27;
+AND SurfaceArea &gt; 3000</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Sonnet 5.5</span><span class="badge bad">wrong rows</span></div>
+<pre><code>SELECT SUM(Population), AVG(SurfaceArea)
+FROM country
+WHERE Continent = &#x27;North America&#x27;
+AND SurfaceArea &gt; 3000</code></pre>
+</div>
+<div class="answer">
+<div class="who"><span class="label">Claude Opus 5.5</span><span class="badge bad">wrong rows</span></div>
+<pre><code>SELECT SUM(Population), AVG(SurfaceArea)
+FROM country
+WHERE Continent = &#x27;North America&#x27;
+AND SurfaceArea &gt; 3000</code></pre>
+</div>
+</section>
+<footer><p>Every model answered the same prompt, built by the same template, and was scored by running its query against the real database and comparing rows. Nothing here is graded by string match.</p></footer>
+</div>
+</head>
+<body>
+</body>
+</html>

@@ -21,6 +21,11 @@ rank, number of epochs, and how much of the database to show. One came
 out marginal, two came out as nothing, and one of the nulls was me
 correcting a number I'd already written down as a finding.
 
+There's a side-by-side page in `docs/examples.html` showing what each
+model actually wrote for five of the questions, which is more use than
+any of the tables below if you want to see how they fail rather than
+how often.
+
 I also ran Claude Haiku, Sonnet and Opus through the same harness and
 the same scorer, so the comparison is measured rather than quoted off a
 leaderboard. My model reaches 79% of Opus's accuracy for no per-query
