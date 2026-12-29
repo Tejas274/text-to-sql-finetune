@@ -40,9 +40,16 @@ REPAIR_TEMPLATE = """You are an expert SQL analyst. Your previous query failed t
 ### SQL
 """
 
-# Generous ceiling. Generation stops at the end-of-sequence token, so a
-# well-behaved model never reaches this. It only bites on a rambling one.
-MAX_NEW_TOKENS = 256
+# Generation stops at the end-of-sequence token, so a model that
+# finishes its query never reaches this.
+#
+# Raised from 256 to 512 while chasing 17 'incomplete input' errors on
+# the 14B. That was the wrong diagnosis: re-running both affected models
+# at 512 produced byte-identical results, so the ceiling was never being
+# hit. The real cause was extract_sql below. The value stays at 512 -
+# it is measured to change nothing, so every run remains comparable
+# whichever number is set, and it costs nothing to have the headroom.
+MAX_NEW_TOKENS = 512
 
 
 def format_prompt(question, schema):
@@ -120,6 +127,9 @@ def extract_sql(text):
         "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "ON",
         "AND", "OR", "NOT", "UNION", "INTERSECT", "EXCEPT", "AS", "WITH",
         "CASE", "WHEN", "THEN", "ELSE", "END", "DISTINCT", "OFFSET",
+        # "BY" is here for the previous-line check below: "GROUP BY" and
+        # "ORDER BY" both end a line on it when the SQL is laid out.
+        "BY",
     )
     lines = []
     for line in text.splitlines():
@@ -130,10 +140,20 @@ def extract_sql(text):
             continue
         if lines:                # already collecting - is this still SQL?
             first = stripped.split()[0].upper().strip("(),")
+            # The last word of the previous line matters as much as the
+            # first word of this one. A model that writes "SELECT" and
+            # puts the columns underneath leaves a line ending in a
+            # keyword, and without this clause the query was cut to the
+            # single word "SELECT". That hit the 14B 17 times and the
+            # 1.5B never - it formats on one line - so the extractor was
+            # quietly penalising the models that lay their SQL out.
+            prev = lines[-1].rstrip()
+            prev_word = prev.upper().split()[-1].strip("(),") if prev.split() else ""
             looks_like_sql = (
                 first in SQL_STARTS
                 or stripped[0] in "(),*"
-                or lines[-1].rstrip().endswith((",", "(", "=", "<", ">"))
+                or prev.endswith((",", "(", "=", "<", ">"))
+                or prev_word in SQL_STARTS
             )
             if not looks_like_sql:
                 break
@@ -151,6 +171,8 @@ if __name__ == "__main__":
         "Sure! Here's the query:\nSELECT count(*) FROM singer\nHope that helps!",
         "SELECT count(*) FROM singer;\nSELECT * FROM stadium;",
         "SELECT a, b\nFROM t\nWHERE x > 1\n\nThis counts the rows.",
+        # The shape that broke: keyword alone on its line, columns below.
+        "```sql\nSELECT \n    a.x, \n    COUNT(b.y) AS n\nFROM \n    a\nJOIN \n    b ON a.id = b.id\nGROUP BY \n    a.x;\n```",
         "I'm not sure how to answer that.",
     ]
     for t in tests:
