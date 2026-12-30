@@ -199,6 +199,12 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--limit", type=int, default=None,
                    help="only the first N questions - for a quick check")
+    p.add_argument("--resume", action="store_true",
+                   help="continue an interrupted run. Reads the questions "
+                        "already answered out of --out and skips them. "
+                        "Colab Pro ends the session when the laptop sleeps, "
+                        "and a 70-minute eval is long enough that this "
+                        "happened three times on the 14B.")
     p.add_argument("--retry", type=int, default=0,
                    help="extra attempts after a query fails to RUN. The "
                         "model is shown its own query and the SQLite error "
@@ -234,8 +240,34 @@ def main():
     # Append one line per question as we go, rather than holding
     # everything and writing at the end. A crash at question 900 then
     # costs one question, not 900.
-    with open(args.out, "w") as f:
+    # Resume reads back what is already on disk. Each line was flushed
+    # as it was written, so the only risk is a half-written final line
+    # from a kill mid-flush - hence the per-line try. A question whose
+    # line did not parse is simply re-answered.
+    already = {}
+    if args.resume and os.path.exists(args.out):
+        keep = []
+        for line in open(args.out):
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue          # half-written final line - drop it
+            already[row["idx"]] = row["outcome"]
+            keep.append(line if line.endswith("\n") else line + "\n")
+        # Rewrite with only the lines that parsed. Otherwise a broken
+        # line survives in the finished file, and every reader of these
+        # results does a plain json.loads on every line.
+        with open(args.out, "w") as f:
+            f.writelines(keep)
+        for outcome in already.values():
+            counts[outcome] = counts.get(outcome, 0) + 1
+        print(f"resuming: {len(already)} already answered, "
+              f"{len(questions) - len(already)} to go")
+
+    with open(args.out, "a" if already else "w") as f:
         for i, q in enumerate(questions):
+            if i in already:
+                continue
             schema = schema_for(q["db_id"])
             db_path = f"{db_dir}/{q['db_id']}/{q['db_id']}.sqlite"
 
@@ -266,7 +298,7 @@ def main():
 
             counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
             if (i + 1) % 50 == 0 or i + 1 == len(questions):
-                done = i + 1
+                done = sum(counts.values())
                 acc = 100 * counts.get("correct", 0) / done
                 rate = done / (time.time() - t0)
                 left = (len(questions) - done) / rate
