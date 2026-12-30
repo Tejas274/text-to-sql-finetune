@@ -12,7 +12,7 @@ training - zero syntax errors across the whole benchmark. What 6,900
 examples taught it was which table a column lives in.
 
 Before any of that, a worse model with a well-formatted schema matched
-a better model with a badly-formatted one, 47.3% against 47.9%.
+a better model with a badly-formatted one, 47.4% against 47.9%.
 Rewriting a prompt template bought about as much as switching to a
 model pretrained on code.
 
@@ -20,6 +20,11 @@ After the fine-tune I tried the three knobs everyone reaches for: LoRA
 rank, number of epochs, and how much of the database to show. One came
 out marginal, two came out as nothing, and one of the nulls was me
 correcting a number I'd already written down as a finding.
+
+Then I ran the same fine-tune on a 7B and a 14B to see whether any of
+it held. Mostly it didn't: 16.6 points at 1.5B, about two and a half at
+both bigger sizes. The 14B does beat Haiku though, 79.6% against
+78.1%.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/tradeoff-dark.svg">
@@ -86,7 +91,7 @@ real `CREATE TABLE` DDL, L1rows adds three example rows per table.
 | model                       | L0    | L1    | L1rows |
 | --------------------------- | ----- | ----- | ------ |
 | Qwen2.5-Coder-1.5B-Instruct | 47.9% | 56.2% | 54.5%  |
-| Qwen2.5-1.5B-Instruct       | 39.1% | 47.3% | 45.5%  |
+| Qwen2.5-1.5B-Instruct       | 39.3% | 47.4% | 46.2%  |
 
 Fine-tuned, all at L1:
 
@@ -366,6 +371,77 @@ closest available is adaptive thinking at `effort: low`, which is what
 its row uses. So Opus may be doing some reasoning the other three
 aren't.
 
+## Does any of this hold at 7B and 14B?
+
+There's an obvious objection to the 1.5B result: maybe fine-tuning only
+looks good because the base model was bad. So I ran the same thing at
+7B and 14B. Same 6,900 examples, same LoRA settings, same harness, same
+scorer. Only the model changes.
+
+```
+            base    tuned    delta    McNemar p
+1.5B       56.2%   72.8%    +16.6       0.0000
+7B         74.0%   76.3%     +2.3       0.0635
+14B        76.9%   79.6%     +2.7       0.0175
+```
+
+So it's worth 16.6 points on a 1.5B and about two and a half on
+anything bigger. I expected it to keep shrinking. It doesn't, it just
+levels off.
+
+The error counts are where the explanation is.
+
+```
+         base errors    left for fine-tuning to fix
+1.5B           256               most of it
+7B              43               not much
+14B              6               almost nothing
+```
+
+At 1.5B the adapter was mostly stopping the model from inventing column
+names. By 14B the base model writes 6 crashing queries out of 1,034, so
+there's nothing there to clean up.
+
+It does still turn wrong answers into right ones, and that bit holds
+steady: 73 at 1.5B, 68 at 7B, 79 at 14B. The difference is that now it
+has to pay for them, because it breaks working answers at the same
+time. 28 broken at 1.5B, 44 at 7B, 51 at 14B.
+
+### Both predictions were wrong
+
+I put the 7B guess in this README before running it: 82-86%, beating
+Haiku and putting Sonnet in reach. It got 76.3% and beat neither.
+
+Then I wrote a second one into `configs/r16_all_e2_14b.yaml` before
+training that: net somewhere between -2 and +1, not significant. My
+reasoning was that the damage had doubled from 28 to 44, so it would
+carry on climbing and eat the gains. It came in at +28 and significant.
+
+The damage went 28, 44, 51. I'd drawn a line through two points and it
+flattened out. Same mistake twice in two days, and both are in the git
+history.
+
+### The 14B does beat Haiku
+
+```
+                14B tuned   Haiku
+overall           79.6%     78.1%
+single            86.8%     84.4%
+one join          78.2%     68.3%
+multi join        51.1%     68.1%
+nested            66.0%     77.4%
+```
+
+That's the first thing here to beat a frontier model on the overall
+number, and it runs on a GPU you can rent by the hour. The shape is the
+same as the 1.5B's though. Ahead on the simple queries, well behind on
+multi-join and nested.
+
+Scale is what moves multi-join: 14.9%, then 48.9%, then 55.3% across
+the three base models. Fine-tuning moved it backwards at both 7B and
+14B, 6.3 points and 4.2 points. That's 47 questions so on its own it's
+noise, but it went the same way twice.
+
 ## The benchmark has a ceiling below 100%
 
 While checking why Opus got 76 questions wrong, 7 of them turned out
@@ -413,8 +489,11 @@ Every change measured, grouped by which side it sits on.
 | harness | example rows            | ~0    | null (p=0.19 / 0.10)  |
 | harness | retry on error          | +1.3  | small, certain, no risk |
 | harness | self-consistency        | 0     | fails - the error is the majority |
-| model   | code pretraining        | +9.0  | large, costs a model swap |
+| model   | code pretraining        | +8.8  | large, costs a model swap |
 | model   | fine-tuning             | +16.6 | largest               |
+| model   | 1.5B -> 7B base         | +17.8 | large, costs a bigger GPU |
+| model   | 7B -> 14B base          | +2.9  | small, costs a much bigger GPU |
+| model   | fine-tuning at 7B, 14B  | +2.5  | small - it was +16.6 at 1.5B |
 | model   | rank 8 -> 16            | +1.0  | null (p=0.31)         |
 | model   | 1 epoch -> 2            | +2.5  | marginal (p=0.03)     |
 
@@ -425,13 +504,13 @@ The harness wins on effort. Rewriting the schema template took an
 afternoon and bought 8.3 points; the fine-tune took a dataset, a
 training script, two hours of GPU and a 74 MB artifact to deploy, for
 16.6. And the single most quotable number in the project is that
-Qwen2.5-Coder at L0 scores 47.9% while plain Qwen at L1 scores 47.3%
+Qwen2.5-Coder at L0 scores 47.9% while plain Qwen at L1 scores 47.4%
 - a careless harness threw away the entire advantage of a better
 model.
 
 What surprised me is how little the fiddly decisions mattered. Of the
-seven changes above, two are large, one is marginal, three are null,
-and one is small but reliable. Most of the effort went into the three
+eleven changes above, four are large, one is marginal, three are null,
+and three are small but real. Most of the effort went into the three
 nulls.
 
 ## Limitations
@@ -486,14 +565,15 @@ settings and the result for each one.
 
 ## What's next
 
-A 7B fine-tune, as a stated extension rather than a fix. The complexity
-table says where the gap is: I lose 36 points to Haiku on multi-join
-and 21 on nested, and those need the model to hold several things in
-its head at once. That's capability, which scales with parameters, and
-fine-tuning doesn't add it. My guess is 82-86%, which would beat Haiku
-and put Sonnet in reach. Opus at 92.6% is a different tier.
+The gap is still multi-join and nested. That's 206 of the 1,034
+questions, and everything I've tried moves the other 828.
 
-The cost: 14 GB in fp16, so a T4 can't train it and my laptop can't
-comfortably evaluate it. That row would be measured on different
-hardware from every other number here, which is worth a footnote if I
-do it.
+Scale does move multi-join, just not fast enough to matter: 14.9%,
+48.9%, 55.3% going 1.5B to 7B to 14B. Haiku is at 68.1% and Opus at
+93.6%. A 32B might close some of it and I haven't run one.
+
+The untested idea is making the model lay out the join path before it
+writes the query instead of going straight to SQL. That came out of a
+comment on the last post about this. It's cheap to test and it aims at
+the right 206 questions. Given the record above I'd want the prediction
+written down before the run, not after.
